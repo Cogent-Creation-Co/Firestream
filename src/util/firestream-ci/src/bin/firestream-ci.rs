@@ -1,5 +1,5 @@
 //! `firestream-ci` binary. M3 shipped `spans`, `version`, `worktree`; M5 added
-//! `limits exec`, `limits watchdog`, `oci flatten`, and `report summary`.
+//! `oci flatten` and `report summary`.
 //! M6 adds `nix gc` and the canonical `ci-linux` phase orchestrator.
 //! Later milestones extend with `ci-docker` and `ci`. Each
 //! subcommand is a thin shim over the library — the only meaningful logic
@@ -14,8 +14,6 @@ use clap::{Args, Parser, Subcommand};
 
 use firestream_ci::artifacts::ArtifactsFormat;
 use firestream_ci::checkpoint::Replayer;
-use firestream_ci::exec::Command as ExecCommand;
-use firestream_ci::limits::{LimitedCommand, Limits};
 use firestream_ci::manifest::Outcome;
 use firestream_ci::report::Report;
 use firestream_ci::rundir::RunDir;
@@ -79,11 +77,6 @@ enum TopCmd {
     Worktree {
         #[command(subcommand)]
         cmd: WorktreeCmd,
-    },
-    /// Resource-limit wrappers (cgroup on Linux, watchdog on Darwin).
-    Limits {
-        #[command(subcommand)]
-        cmd: LimitsCmd,
     },
     /// OCI / Docker image operations.
     Oci {
@@ -167,7 +160,7 @@ enum TopCmd {
 
     /// CI pipeline runner for Cloud Build. Replaces
     /// `bin/ci/ci-cloudbuild.sh`. Thin policy bundle: asserts BUILD_ID,
-    /// applies Cloud Build defaults (DOCKER_MEMORY, OTEL_REPLAY_REQUIRED),
+    /// applies Cloud Build defaults (OTEL_REPLAY_REQUIRED),
     /// delegates to `firestream-ci ci-docker`.
     CiCloudbuild(CiCloudbuildArgs),
 }
@@ -224,84 +217,6 @@ struct WorktreeMountsArgs {
     /// Path to the worktree (default: `.`).
     #[arg(long = "repo", default_value = ".")]
     repo: PathBuf,
-}
-
-#[derive(Subcommand)]
-enum LimitsCmd {
-    /// Wrap a child command with cgroup limits (Linux: systemd-run --user
-    /// --scope) or fall through if systemd is unavailable. On macOS, spawns
-    /// a polling watchdog around the child for the duration of the run.
-    /// Replaces `bin/ci/run-with-limits-linux.sh`.
-    Exec(LimitsExecArgs),
-
-    /// Spawn a 1 Hz process-tree memory watchdog for an existing PID.
-    /// Replaces `bin/ci/memory-watchdog-darwin.sh`.
-    Watchdog(LimitsWatchdogArgs),
-}
-
-#[derive(Args)]
-struct LimitsExecArgs {
-    /// Hard memory ceiling in megabytes. Bash equivalent: `LIMITS_MEMORY_MAX`
-    /// (e.g. `14G` ⇒ `14336`).
-    #[arg(long = "max-memory")]
-    max_memory_mb: Option<u64>,
-
-    /// Soft memory ceiling in megabytes. Bash equivalent: `LIMITS_MEMORY_HIGH`
-    /// (e.g. `12G` ⇒ `12288`).
-    #[arg(long = "soft-memory")]
-    soft_memory_mb: Option<u64>,
-
-    /// systemd `IOWeight=` value. Bash default: 200. NOTE: proportional IO
-    /// weighting is a silent no-op on none-scheduler NVMe (needs bfq or an
-    /// io.cost model) — use `--io-write-max`/`--io-read-max` for a cap that
-    /// actually binds.
-    #[arg(long = "io-weight")]
-    io_weight: Option<u32>,
-
-    /// Absolute write-bandwidth cap in MB/s (systemd `IOWriteBandwidthMax=`,
-    /// cgroup io.max). The knob that prevents a runaway cargo/nix build from
-    /// freezing the host.
-    #[arg(long = "io-write-max")]
-    io_write_max_mb: Option<u64>,
-
-    /// Absolute read-bandwidth cap in MB/s (systemd `IOReadBandwidthMax=`).
-    #[arg(long = "io-read-max")]
-    io_read_max_mb: Option<u64>,
-
-    /// Filesystem path identifying the block device the io.max caps apply to
-    /// (systemd resolves the path to its backing device).
-    #[arg(long = "io-device", default_value = "/")]
-    io_device: String,
-
-    /// CPU core hint (currently informational — `TasksMax=infinity`).
-    #[arg(long = "cpu-weight")]
-    cpu_cores: Option<u32>,
-
-    /// Hard CPU ceiling as a percentage of one core (systemd `CPUQuota=`;
-    /// 600 = six cores). Unlike `--cpu-weight`, this binds. Linux only —
-    /// accepted and ignored on macOS (the watchdog has no cgroups).
-    #[arg(long = "cpu-quota")]
-    cpu_quota_pct: Option<u32>,
-
-    /// The child command and its arguments. Everything after `--` is the
-    /// child's argv.
-    #[arg(trailing_var_arg = true, allow_hyphen_values = true, num_args = 1..)]
-    argv: Vec<String>,
-}
-
-#[derive(Args)]
-struct LimitsWatchdogArgs {
-    /// Root PID to poll. The watchdog walks descendants of this PID.
-    #[arg(long = "pid")]
-    pid: u32,
-
-    /// Soft threshold in megabytes (bash default: 12000).
-    #[arg(long = "soft", default_value_t = 12000)]
-    soft_mb: u64,
-
-    /// Hard threshold in megabytes (bash default: 14000).
-    #[arg(long = "hard", default_value_t = 14000)]
-    hard_mb: u64,
 }
 
 #[derive(Subcommand)]
@@ -456,14 +371,6 @@ struct NixGcArgs {
     /// matches bash: `/tmp/ci-gc-roots`.
     #[arg(long = "roots-dir", default_value = "/tmp/ci-gc-roots")]
     roots_dir: PathBuf,
-
-    /// `nix-store --option max-jobs` value (bash default: 1).
-    #[arg(long = "max-jobs", default_value_t = 1)]
-    max_jobs: u32,
-
-    /// `nix-store --option cores` value (bash default: 2).
-    #[arg(long = "cores", default_value_t = 2)]
-    cores: u32,
 
     /// Force GC on the host store. Mirrors the bash bail-out: the script
     /// refuses to run when `RUNNING_IN_DOCKER` is unset because the host
@@ -908,10 +815,6 @@ async fn dispatch(cli: Cli) -> Result<u8, firestream_ci::Error> {
         TopCmd::Worktree { cmd } => match cmd {
             WorktreeCmd::Mounts(args) => worktree_mounts(args),
         },
-        TopCmd::Limits { cmd } => match cmd {
-            LimitsCmd::Exec(args) => limits_exec(args).await,
-            LimitsCmd::Watchdog(args) => limits_watchdog(args).await,
-        },
         TopCmd::Oci { cmd } => match cmd {
             OciCmd::Flatten(args) => oci_flatten(args, &profile).await,
         },
@@ -1017,187 +920,6 @@ fn worktree_mounts(args: WorktreeMountsArgs) -> Result<u8, firestream_ci::Error>
         );
     }
     Ok(0)
-}
-
-async fn limits_exec(args: LimitsExecArgs) -> Result<u8, firestream_ci::Error> {
-    if args.argv.is_empty() {
-        eprintln!("firestream-ci limits exec: no child command specified");
-        return Ok(2);
-    }
-
-    let mut limits = Limits::default();
-    if let Some(mb) = args.max_memory_mb {
-        limits = limits.with_mem_max_mb(mb);
-    }
-    if let Some(mb) = args.soft_memory_mb {
-        limits = limits.with_mem_high_mb(mb);
-    }
-    if let Some(w) = args.io_weight {
-        limits.io_weight = Some(w);
-    }
-    if let Some(mb) = args.io_write_max_mb {
-        limits = limits.with_io_write_max_mb(mb);
-    }
-    if let Some(mb) = args.io_read_max_mb {
-        limits = limits.with_io_read_max_mb(mb);
-    }
-    if args.io_write_max_mb.is_some() || args.io_read_max_mb.is_some() {
-        limits = limits.with_io_device(args.io_device.clone());
-    }
-    if let Some(c) = args.cpu_cores {
-        limits.cpu_cores = Some(c);
-    }
-    if let Some(pct) = args.cpu_quota_pct {
-        limits = limits.with_cpu_quota_pct(pct);
-    }
-
-    // Build the inner Command. `LogSink::Buffer` is the default in `Command::new`,
-    // but for a passthrough wrapper we want the child's stdout/stderr to inherit
-    // the parent's so callers see live output. The exec module wires sinks through
-    // tokio piped IO; for true inheritance we'd need a separate path. For now,
-    // use the default and let the wrapper print buffered output on completion if
-    // the caller wants it (matches the bash `exec` semantics weakly — see report).
-    let mut cmd = ExecCommand::new(args.argv[0].clone());
-    if args.argv.len() > 1 {
-        cmd = cmd.args(args.argv[1..].iter().cloned());
-    }
-    cmd = cmd.span("limits.exec");
-
-    let limited = LimitedCommand::wrap(cmd, limits);
-    let report = limited.run_unsupervised().await?;
-    if let Some(buf) = &report.stdout_buf {
-        let _ = std::io::Write::write_all(&mut std::io::stdout(), buf);
-    }
-    if let Some(buf) = &report.stderr_buf {
-        let _ = std::io::Write::write_all(&mut std::io::stderr(), buf);
-    }
-    Ok(u8::try_from(report.exit_code.clamp(0, 255)).unwrap_or(1))
-}
-
-async fn limits_watchdog(args: LimitsWatchdogArgs) -> Result<u8, firestream_ci::Error> {
-    // Foreground watchdog: poll the descendant tree at 1 Hz until the root
-    // PID exits. Mirrors `bin/ci/memory-watchdog-darwin.sh`'s while-loop.
-    // The Limits struct is the same shape as `limits exec`; we don't reuse
-    // `LimitedCommand` because there's no child to spawn — the PID already
-    // exists.
-    let root_pid = args.pid;
-    let soft = args.soft_mb;
-    let hard = args.hard_mb;
-
-    while pid_alive(root_pid) {
-        let rss_mb = poll_tree_rss_mb(root_pid);
-        if rss_mb >= hard {
-            if let Some(victim) = largest_descendant(root_pid) {
-                #[cfg(unix)]
-                {
-                    let _ = nix::sys::signal::kill(
-                        nix::unistd::Pid::from_raw(victim as i32),
-                        nix::sys::signal::Signal::SIGTERM,
-                    );
-                }
-                eprintln!("[firestream-ci limits watchdog] hard pressure rss_mb={rss_mb} victim={victim}");
-            }
-        } else if rss_mb >= soft {
-            eprintln!("[firestream-ci limits watchdog] soft pressure rss_mb={rss_mb}");
-        }
-        tokio::time::sleep(Duration::from_secs(1)).await;
-    }
-    Ok(0)
-}
-
-fn pid_alive(pid: u32) -> bool {
-    #[cfg(unix)]
-    {
-        nix::sys::signal::kill(nix::unistd::Pid::from_raw(pid as i32), None).is_ok()
-    }
-    #[cfg(not(unix))]
-    {
-        let _ = pid;
-        false
-    }
-}
-
-fn poll_tree_rss_mb(root: u32) -> u64 {
-    let output = match std::process::Command::new("ps")
-        .args(["-eo", "pid=,ppid=,rss="])
-        .output()
-    {
-        Ok(o) if o.status.success() => o,
-        _ => return 0,
-    };
-    let body = String::from_utf8_lossy(&output.stdout);
-    let mut parent_of: std::collections::HashMap<u32, u32> = Default::default();
-    let mut rss_of: std::collections::HashMap<u32, u64> = Default::default();
-    for line in body.lines() {
-        let mut it = line.split_ascii_whitespace();
-        if let (Some(pid), Some(ppid), Some(rss)) = (it.next(), it.next(), it.next()) {
-            if let (Ok(pid), Ok(ppid), Ok(rss)) =
-                (pid.parse::<u32>(), ppid.parse::<u32>(), rss.parse::<u64>())
-            {
-                parent_of.insert(pid, ppid);
-                rss_of.insert(pid, rss);
-            }
-        }
-    }
-    let mut descendants: std::collections::HashSet<u32> = std::collections::HashSet::new();
-    descendants.insert(root);
-    let mut frontier = vec![root];
-    while let Some(p) = frontier.pop() {
-        for (child, parent) in &parent_of {
-            if *parent == p && !descendants.contains(child) {
-                descendants.insert(*child);
-                frontier.push(*child);
-            }
-        }
-    }
-    let total_kb: u64 = descendants
-        .iter()
-        .map(|p| rss_of.get(p).copied().unwrap_or(0))
-        .sum();
-    total_kb / 1024
-}
-
-fn largest_descendant(root: u32) -> Option<u32> {
-    let output = std::process::Command::new("ps")
-        .args(["-eo", "pid=,ppid=,rss="])
-        .output()
-        .ok()?;
-    if !output.status.success() {
-        return None;
-    }
-    let body = String::from_utf8_lossy(&output.stdout);
-    let mut parent_of: std::collections::HashMap<u32, u32> = Default::default();
-    let mut rss_of: std::collections::HashMap<u32, u64> = Default::default();
-    for line in body.lines() {
-        let mut it = line.split_ascii_whitespace();
-        if let (Some(pid), Some(ppid), Some(rss)) = (it.next(), it.next(), it.next()) {
-            if let (Ok(pid), Ok(ppid), Ok(rss)) =
-                (pid.parse::<u32>(), ppid.parse::<u32>(), rss.parse::<u64>())
-            {
-                parent_of.insert(pid, ppid);
-                rss_of.insert(pid, rss);
-            }
-        }
-    }
-    let mut descendants: std::collections::HashSet<u32> = Default::default();
-    let mut frontier = vec![root];
-    while let Some(p) = frontier.pop() {
-        for (child, parent) in &parent_of {
-            if *parent == p && !descendants.contains(child) && *child != root {
-                descendants.insert(*child);
-                frontier.push(*child);
-            }
-        }
-    }
-    let mut max: Option<(u32, u64)> = None;
-    for d in &descendants {
-        let rss = rss_of.get(d).copied().unwrap_or(0);
-        match max {
-            Some((_, best)) if rss <= best => {}
-            _ => max = Some((*d, rss)),
-        }
-    }
-    max.map(|(pid, _)| pid)
 }
 
 async fn oci_flatten(
@@ -1924,8 +1646,6 @@ async fn nix_gc(args: NixGcArgs) -> Result<u8, firestream_ci::Error> {
         &args.flake_path,
         &system,
         &args.roots_dir,
-        args.max_jobs,
-        args.cores,
         None,
         None,
     )?;
@@ -2139,12 +1859,6 @@ struct CiLinuxCtx {
     /// construction so every consumer — the header line, the tidy phase's
     /// host-store guard, the manifest — sees the same answer.
     strategy: firestream_ci::platform::Decision,
-    /// Per-`nix build` cgroup budget for the parallel phases. `None` when
-    /// limits are disabled (`FIRESTREAM_CI_LIMITS=0`).
-    budget: Option<firestream_ci::limits::BuildBudget>,
-    /// Absolute io.max write cap in MB/s applied alongside `MemoryMax`.
-    /// `None`/0 leaves IO unthrottled.
-    io_write_max_mb: Option<u64>,
     /// Run-scoped trace root. Every task opens a child span under it, and the
     /// `json+file` sink writes each span to `<rundir>/spans/` — no collector
     /// in the loop, which is what makes a laptop run observable.
@@ -2618,19 +2332,6 @@ async fn build_ci_linux_ctx(
     // (`FIRESTREAM_BUILD_STRATEGY` still wins, before any probing).
     let strategy = firestream_ci::platform::decide_with_profile(Some(&arch), &profile);
 
-    // Cgroup budget for the parallel build/verify phases. See the plan's risk
-    // row: "Parallel FastBuild on the documented devcontainer minimum (4 CPU /
-    // 8 GB) will OOM. `limits` must land in the SAME phase as the parallel
-    // build." Both numbers — the per-child MemoryMax and the concurrency —
-    // come out of one RAM pool so the aggregate is actually bounded.
-    let limits_on = std::env::var("FIRESTREAM_CI_LIMITS").as_deref() != Ok("0");
-    let requested_jobs = env_usize("NIX_BUILD_MAX_JOBS").unwrap_or(DEFAULT_MAX_JOBS);
-    let budget = limits_on.then(|| firestream_ci::limits::BuildBudget::detect(requested_jobs));
-    let io_write_max_mb = std::env::var("FIRESTREAM_CI_IO_WRITE_MAX_MB")
-        .ok()
-        .and_then(|v| v.parse::<u64>().ok())
-        .unwrap_or(DEFAULT_IO_WRITE_MAX_MB);
-
     // Trace root. `checkpoint_dir` IS the `json+file` sink: every span is
     // written to `<rundir>/spans/<trace>/<span>/span.json` on drop, with no
     // OTLP collector required. Network export stays opt-in via
@@ -2670,23 +2371,10 @@ async fn build_ci_linux_ctx(
         dashboard: None,
         profile,
         strategy,
-        budget,
-        io_write_max_mb: (io_write_max_mb > 0).then_some(io_write_max_mb),
         span_root,
         tracer,
     })
 }
-
-/// `nix-fast-build` concurrency before the memory budget has its say. 4 is
-/// enough to overlap independent derivations without stampeding the store
-/// lock (`cores=0` already gives each build every core).
-const DEFAULT_MAX_JOBS: usize = 4;
-
-/// Default absolute write-bandwidth cap per nix build child, in MB/s
-/// (systemd `IOWriteBandwidthMax=`, cgroup io.max). Chosen high enough not to
-/// slow a real build and low enough that a runaway one cannot wedge the host's
-/// interactive responsiveness. `FIRESTREAM_CI_IO_WRITE_MAX_MB=0` disables.
-const DEFAULT_IO_WRITE_MAX_MB: u64 = 512;
 
 /// Allocate a fresh run dir via the canonical `RunDir::create` contract.
 /// Replaces the hand-rolled path construction that used to bypass the
@@ -2896,22 +2584,6 @@ fn print_ci_manifest(ctx: &CiLinuxCtx) {
         ctx.strategy.strategy.label()
     );
     print_ci_header(&line);
-    if let Some(b) = &ctx.budget {
-        firestream_ci::ci_emit!(
-            "limits: {} MB RAM → pool {} MB → {} jobs × MemoryMax {} MB{}{}",
-            b.total_mb,
-            b.pool_mb,
-            b.max_jobs,
-            b.per_job_mb,
-            match ctx.io_write_max_mb {
-                Some(mb) => format!(", IOWriteBandwidthMax {mb} MB/s"),
-                None => String::new(),
-            },
-            if b.jobs_reduced { " (concurrency reduced to fit memory)" } else { "" },
-        );
-    } else {
-        firestream_ci::ci_emit!("limits: disabled (FIRESTREAM_CI_LIMITS=0)");
-    }
     if let Some(b) = &ctx.strategy.blocker {
         firestream_ci::ci_emit!("strategy: native unavailable — {b}");
     }
@@ -3373,13 +3045,6 @@ fn build_nix_attr_task_named(
         .phase(&phase_tag)
         .map(|p| p.export_artifacts)
         .unwrap_or(false);
-    // Cgroup budget: derived once per run from physical RAM. `max_jobs` is
-    // reduced until each concurrent child can hold at least the 2 GB floor, so
-    // the aggregate of N scopes stays inside the pool rather than being N ×
-    // MemoryMax. On the documented 8 GB devcontainer minimum this is 3 jobs ×
-    // ~2 GB, not 4 × 6 GB.
-    let budget = ctx.budget.clone();
-    let io_write_max_mb = ctx.io_write_max_mb;
     let span = ctx.child_span(&phase_tag, &task_name);
 
     let log_dir = ctx.rundir.logs_dir().to_path_buf();
@@ -3433,17 +3098,10 @@ fn build_nix_attr_task_named(
         // URL and the attribute fragment separate — `firestream-nix-build`
         // joins them with `#` internally, so stuffing the fragment into
         // `flake()` would yield a trailing-`#` URL that Nix rejects.
-        let max_jobs = budget
-            .as_ref()
-            .map(|b| b.max_jobs)
-            .unwrap_or_else(|| env_usize("NIX_BUILD_MAX_JOBS").unwrap_or(DEFAULT_MAX_JOBS));
         let mut fb = FastBuild::builder()
             .flake(".")
             .attr(&attr)
             .system(&nix_system)
-            // Concurrency is the memory budget's decision when limits are on
-            // (see `BuildBudget::derive`); otherwise the historical default.
-            .max_jobs(max_jobs)
             .cores(env_usize("NIX_BUILD_CORES").unwrap_or(0))
             .keep_going(true)
             .skip_cached(true)
@@ -3454,12 +3112,8 @@ fn build_nix_attr_task_named(
         if let Some(sel) = select_expr {
             fb = fb.select_expr(sel);
         }
-        if let Some(b) = &budget {
-            // Every `nix build` child runs inside its own
-            // `systemd-run --user --scope` with MemoryMax/MemoryHigh and the
-            // io.max write cap. Falls through unwrapped (with a warn) when
-            // systemd is unavailable — e.g. inside the docker builder.
-            fb = fb.limits(b.per_job_limits(io_write_max_mb));
+        if let Some(n) = env_usize("NIX_BUILD_MAX_JOBS") {
+            fb = fb.max_jobs(n);
         }
         if let Some(r) = ring_sink {
             fb = fb.ring_sink(r);
@@ -4287,8 +3941,6 @@ async fn ci_cloudbuild(args: CiCloudbuildArgs) -> Result<u8, firestream_ci::Erro
     }
 
     // Cloud Build policy defaults — :=-style (set if unset).
-    set_default_env("DOCKER_MEMORY", "30g");
-    set_default_env("DOCKER_SWAP", "-1");
     set_default_env("NIX_BUILD_MAX_JOBS", "auto");
     set_default_env("NIX_BUILD_CORES", "0");
     // Honeycomb replay is mandatory on Cloud Build (line 36).
@@ -4337,10 +3989,7 @@ async fn ci_cloudbuild(args: CiCloudbuildArgs) -> Result<u8, firestream_ci::Erro
     };
     std::env::set_var("BUILD_OUTPUT_DIR", ctx.rundir.path());
 
-    eprintln!(
-        "firestream-ci ci-cloudbuild: BUILD_ID={build_id} DOCKER_MEMORY={}",
-        std::env::var("DOCKER_MEMORY").unwrap_or_default()
-    );
+    eprintln!("firestream-ci ci-cloudbuild: BUILD_ID={build_id}");
 
     // Delegate to ci-docker. Re-invoke this same binary so the dispatcher
     // / sub-runner separation is preserved.
@@ -4571,7 +4220,7 @@ async fn ci_docker(
     // Step 3: docker create. The bash assembles a complex argv; we
     // delegate the create+start to the docker CLI through the same
     // resolved state, since bollard's create surface for our many flags
-    // (--cgroupns=host, --memory-swap, --platform, --init, --entrypoint)
+    // (--cgroupns=host, --platform, --init, --entrypoint)
     // would require lots of typed plumbing. We compose the argv from
     // Rust state instead of bash variables.
     let mut create_argv: Vec<String> = vec![
@@ -4581,19 +4230,6 @@ async fn ci_docker(
         "".into(),
         "--name".into(),
         container_name.clone(),
-        "--cpus".into(),
-        // Default to every host core: the container's nix builds are the only
-        // heavy work while CI runs, and the 2-core historical default left the
-        // rest of the machine idle for the whole pipeline.
-        std::env::var("DOCKER_CPUS").unwrap_or_else(|_| {
-            std::thread::available_parallelism()
-                .map(|n| n.get().to_string())
-                .unwrap_or_else(|_| "2".into())
-        }),
-        "--memory".into(),
-        std::env::var("DOCKER_MEMORY").unwrap_or_else(|_| "24g".into()),
-        "--memory-swap".into(),
-        std::env::var("DOCKER_SWAP").unwrap_or_else(|_| "-1".into()),
         "--platform".into(),
         arch_to_docker_platform(&container_arch),
         "--cgroupns=host".into(),
@@ -5215,20 +4851,12 @@ fn plan_env_for(
     profile: &firestream_ci::Profile,
     target_arch: &str,
 ) -> (firestream_ci::imagebuild::PlanEnv, firestream_ci::platform::Decision) {
-    use firestream_ci::imagebuild::{DockerResources, PlanEnv};
+    use firestream_ci::imagebuild::PlanEnv;
     let decision = firestream_ci::platform::decide_with_profile(Some(target_arch), profile);
     let strategy = decision.strategy;
-    let resources = if strategy == firestream_ci::platform::BuildStrategy::Docker {
-        // Lazy, exactly like fs_docker_resources: `docker info` is two
-        // round-trips the native path must never pay.
-        DockerResources::probe()
-    } else {
-        DockerResources::default()
-    };
     (
         PlanEnv {
             strategy,
-            resources,
             docker_cache_volume_template: profile.build_strategy.docker_cache_volume.clone(),
             builder_tag: String::new(),
         },

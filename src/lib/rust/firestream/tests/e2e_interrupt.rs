@@ -1,7 +1,7 @@
 // SIGTERM during `docker compose up` leaves no object of the run.
 //
 //   make test-e2e-cleanup
-//   cargo test -p firestream --test e2e_interrupt -- --ignored --test-threads=1 --nocapture
+//   cargo test -p firestream --test e2e_interrupt -- --ignored --nocapture
 //
 // This file is its own test binary, so `make test-e2e` does not run it. It
 // loads the docker harness through `#[path]`, as `tests/e2e.rs` does.

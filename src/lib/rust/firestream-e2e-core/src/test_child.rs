@@ -8,7 +8,7 @@ use std::process::{Child, Command, Stdio};
 pub fn spawn(test: &str, envs: &[(&str, &str)]) -> Child {
     let exe = std::env::current_exe().expect("current_exe");
     let mut cmd = Command::new(exe);
-    cmd.args([test, "--exact", "--nocapture", "--test-threads=1", "--quiet"])
+    cmd.args([test, "--exact", "--nocapture", "--quiet"])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::inherit());

@@ -75,7 +75,7 @@ pub struct FastBuild {
     flake_url: String,
     flake_fragment: String,
     eval_mode: EvalMode,
-    max_jobs: usize,
+    max_jobs: Option<usize>,
     cores: usize,
     keep_going: bool,
     skip_cached: bool,
@@ -88,7 +88,6 @@ pub struct FastBuild {
     spans_dir: Option<PathBuf>,
     systems: BTreeSet<String>,
     extra_options: Vec<String>,
-    limits: Option<crate::limits::Limits>,
     select_expr: Option<String>,
 }
 
@@ -105,15 +104,11 @@ impl FastBuild {
     ///      fallback for callers constructing `FastBuild` without a path.
     pub async fn run(self) -> Result<FastBuildResult, Error> {
         let resolved_spans = resolve_spans_dir(self.spans_dir.as_deref());
-        // Resolve the cgroup scope prefix BEFORE `into_options` — the probe is
-        // async (it shells out to `systemd-run --version` and
-        // `systemctl --user is-active`) and memoised, so this costs one IPC
-        // per process regardless of how many attrs are built.
-        let scope_prefix = match &self.limits {
-            Some(l) => crate::limits::systemd_scope_prefix(l).await,
-            None => None,
+        let max_jobs = match self.max_jobs {
+            Some(n) => n,
+            None => nix_conf_max_jobs().await,
         };
-        let opts = self.into_options(scope_prefix)?;
+        let opts = self.into_options(max_jobs)?;
         let result_file = opts.result_file.clone();
 
         let rc = firestream_nix_build::run::run(opts)
@@ -127,7 +122,7 @@ impl FastBuild {
         })
     }
 
-    fn into_options(self, scope_prefix: Option<Vec<String>>) -> Result<Options, Error> {
+    fn into_options(self, max_jobs: usize) -> Result<Options, Error> {
         if self.flake_url.is_empty() {
             return Err(Error::Config("FastBuild: flake_url is required".into()));
         }
@@ -144,22 +139,10 @@ impl FastBuild {
             options.push("cores".into());
             options.push(self.cores.to_string());
         }
-        // Only the BUILD children get the cgroup scope. `nix log` / `nix copy`
-        // / `nix flake metadata` keep the bare `nix_bin`: they are short,
-        // memory-trivial, and one transient systemd scope per failure log
-        // would be pure noise in the journal.
-        let nix_build_bin = match scope_prefix {
-            Some(mut p) => {
-                p.push("nix".into());
-                p.push("build".into());
-                p
-            }
-            None => vec!["nix".into(), "build".into()],
-        };
         Ok(Options {
             nix_bin: vec!["nix".into()],
             nix_eval_jobs_bin: vec!["nix-eval-jobs".into()],
-            nix_build_bin,
+            nix_build_bin: vec!["nix".into(), "build".into()],
             eval_mode: self.eval_mode,
             flake_url: self.flake_url,
             flake_fragment: self.flake_fragment,
@@ -175,7 +158,7 @@ impl FastBuild {
             eval_max_memory_size: 4096,
             skip_cached: self.skip_cached,
             eval_workers: 1,
-            max_jobs: self.max_jobs,
+            max_jobs,
             retries: 0,
             debug: false,
             copy_to: None,
@@ -221,23 +204,10 @@ pub struct FastBuildBuilder {
     spans_dir: Option<PathBuf>,
     systems: BTreeSet<String>,
     extra_options: Vec<String>,
-    limits: Option<crate::limits::Limits>,
     select_expr: Option<String>,
 }
 
 impl FastBuildBuilder {
-    /// Run every `nix build` child inside a resource-limited cgroup scope
-    /// (`systemd-run --user --scope -p MemoryMax=… -p IOWriteBandwidthMax=…`).
-    ///
-    /// Silently falls through to unwrapped execution — with a `tracing::warn!`
-    /// — when systemd is unavailable, matching [`crate::limits::LimitedCommand`].
-    /// Only the build children are wrapped; evaluation and the auxiliary
-    /// `nix log` / `nix copy` calls are not.
-    pub fn limits(mut self, l: crate::limits::Limits) -> Self {
-        self.limits = Some(l);
-        self
-    }
-
     /// A `nix-eval-jobs --select` expression (`root: …`) narrowing the
     /// attribute set named by [`FastBuildBuilder::attr`].
     ///
@@ -257,6 +227,8 @@ impl FastBuildBuilder {
         self.flake_fragment = Some(fragment.into());
         self
     }
+    /// Concurrent `nix build` children. Unset: the `max-jobs` value of the
+    /// host `nix.conf`, as the `firestream-nix-build` CLI does.
     pub fn max_jobs(mut self, n: usize) -> Self {
         self.max_jobs = Some(n);
         self
@@ -331,7 +303,7 @@ impl FastBuildBuilder {
             flake_url,
             flake_fragment: self.flake_fragment.unwrap_or_default(),
             eval_mode: EvalMode::Flake,
-            max_jobs: self.max_jobs.unwrap_or(1),
+            max_jobs: self.max_jobs,
             cores: self.cores.unwrap_or(0),
             keep_going: self.keep_going,
             skip_cached: self.skip_cached,
@@ -344,10 +316,20 @@ impl FastBuildBuilder {
             spans_dir: self.spans_dir,
             systems: self.systems,
             extra_options: self.extra_options,
-            limits: self.limits,
             select_expr: self.select_expr,
         })
     }
+}
+
+/// The `max-jobs` value of the host `nix.conf`. Same resolution as the
+/// `firestream-nix-build` CLI default: 0 when the probe fails, which the
+/// runner raises to one worker.
+async fn nix_conf_max_jobs() -> usize {
+    firestream_nix_build::nix_config::get_nix_config(&["nix".to_string()], None, &[])
+        .await
+        .ok()
+        .and_then(|cfg| cfg.get("max-jobs").and_then(|v| v.parse::<usize>().ok()))
+        .unwrap_or(0)
 }
 
 /// Build a `nix-eval-jobs --select` expression that keeps exactly `leaves`
@@ -458,16 +440,10 @@ fn resolve_spans_dir(builder: Option<&Path>) -> Option<PathBuf> {
 /// builder container. Per-root failures are advisory — a broken derivation
 /// must NOT skip the trailing collection step; otherwise GC silently never
 /// runs (see `ci-gc.sh:74-94`).
-///
-/// `phase0_max_jobs` / `phase0_cores` map onto `nix-store --option max-jobs
-/// --option cores`; the bash defaults (1, 2) keep cold-cache lance-core
-/// rustc bursts inside the 32G container ceiling.
 pub fn gc(
     flake_path: &Path,
     nix_system: &str,
     roots_dir: &Path,
-    phase0_max_jobs: u32,
-    phase0_cores: u32,
     stderr_log: Option<&Path>,
     ring_sink: Option<Arc<LineRing>>,
 ) -> Result<GcReport, Error> {
@@ -603,12 +579,6 @@ pub fn gc(
         realise_cmd
             .arg("--quiet")
             .arg("--option")
-            .arg("max-jobs")
-            .arg(phase0_max_jobs.to_string())
-            .arg("--option")
-            .arg("cores")
-            .arg(phase0_cores.to_string())
-            .arg("--option")
             .arg("keep-going")
             .arg("true")
             .arg("-r");
@@ -634,12 +604,6 @@ pub fn gc(
                     let mut add_root_cmd = StdCommand::new("nix-store");
                     add_root_cmd
                         .arg("--quiet")
-                        .arg("--option")
-                        .arg("max-jobs")
-                        .arg(phase0_max_jobs.to_string())
-                        .arg("--option")
-                        .arg("cores")
-                        .arg(phase0_cores.to_string())
                         .arg("--add-root")
                         .arg(&symlink)
                         .arg("--indirect")
@@ -1093,7 +1057,7 @@ mod tests {
             .unwrap();
         assert_eq!(b.flake_url, ".#");
         assert_eq!(b.flake_fragment, "checks");
-        assert_eq!(b.max_jobs, 4);
+        assert_eq!(b.max_jobs, Some(4));
         assert!(b.keep_going);
     }
 
@@ -1125,8 +1089,6 @@ mod tests {
             std::path::Path::new("/definitely/does/not/exist"),
             "x86_64-linux",
             std::path::Path::new("/tmp/firestream-ci-gc-roots-test"),
-            1,
-            2,
             None,
             None,
         );

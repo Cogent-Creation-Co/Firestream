@@ -15,7 +15,6 @@ pub mod dashboard;
 pub mod devshell;
 pub mod exec;
 pub mod imagebuild;
-pub mod limits;
 pub mod manifest;
 pub mod nix;
 pub mod oci;

@@ -2,7 +2,7 @@
 //! `#[from]` variants here wire those into the top-level `firestream_ci::Error`.
 //!
 //! Phase 4 wired: util, passthrough, version, rundir, trace, exec,
-//! worktree. Phase 5 added: manifest, limits, service, runner, reenter,
+//! worktree. Phase 5 added: manifest, service, runner, reenter,
 //! devshell, oci. Phase 6+ will extend with pipeline / nix / checkpoint /
 //! report.
 
@@ -33,9 +33,6 @@ pub enum Error {
 
     #[error(transparent)]
     Manifest(#[from] crate::manifest::Error),
-
-    #[error(transparent)]
-    Limits(#[from] crate::limits::Error),
 
     #[error(transparent)]
     Service(#[from] crate::service::Error),

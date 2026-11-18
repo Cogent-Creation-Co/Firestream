@@ -161,7 +161,7 @@ fn any_docker_object(name: &str) -> bool {
 fn spawn(child_test: &str, run: &RunId, envs: &[(&str, &str)]) -> Result<Child> {
     let exe = std::env::current_exe().context("current_exe")?;
     let mut cmd = Command::new(exe);
-    cmd.args([child_test, "--exact", "--ignored", "--nocapture", "--test-threads=1"])
+    cmd.args([child_test, "--exact", "--ignored", "--nocapture"])
         .env(CHILD_ENV, "1")
         .env(RUN_ID_ENV, run.as_str())
         .stdin(Stdio::null())

@@ -366,14 +366,6 @@ echo ">>> Build successful: {pkg}"
         let path_input_mounts = self.resolve_path_input_mounts(&repo_root)?;
         docker_args.extend(path_input_mounts);
 
-        // Add resource limits
-        if let Some(limits) = Self::detect_docker_resource_limits().await {
-            docker_args.push("--cpus".to_string());
-            docker_args.push(limits.cpus.to_string());
-            docker_args.push("--memory".to_string());
-            docker_args.push(limits.memory.clone());
-        }
-
         // Image and command
         docker_args.push("nixos/nix:latest".to_string());
         docker_args.push("sh".to_string());
@@ -569,48 +561,6 @@ echo ">>> Build successful: {pkg}"
 
         Ok(mounts)
     }
-
-    /// Detect Docker resource limits (CPUs, memory).
-    /// Mirrors bin/build/_common.sh _detect_docker_cpus() and _detect_docker_memory().
-    async fn detect_docker_resource_limits() -> Option<DockerResourceLimits> {
-        let cpu_output = Command::new("docker")
-            .args(["info", "--format", "{{.NCPU}}"])
-            .output()
-            .await
-            .ok()?;
-        let cpus: u32 = String::from_utf8_lossy(&cpu_output.stdout)
-            .trim()
-            .parse()
-            .unwrap_or(4);
-
-        let mem_output = Command::new("docker")
-            .args(["info", "--format", "{{.MemTotal}}"])
-            .output()
-            .await
-            .ok()?;
-        let mem_bytes: u64 = String::from_utf8_lossy(&mem_output.stdout)
-            .trim()
-            .parse()
-            .unwrap_or(0);
-
-        let mem_gb = if mem_bytes > 0 {
-            let gb = mem_bytes / 1_073_741_824;
-            if gb > 1 { gb - 1 } else { 1 } // Reserve 1GB overhead
-        } else {
-            8
-        };
-
-        Some(DockerResourceLimits {
-            cpus,
-            memory: format!("{}g", mem_gb),
-        })
-    }
-}
-
-/// Docker resource limits detected from the daemon.
-struct DockerResourceLimits {
-    cpus: u32,
-    memory: String,
 }
 
 #[async_trait]

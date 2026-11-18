@@ -122,11 +122,9 @@ impl Options {
     /// Like [`Options::nix_command`], but rooted at `nix_build_bin` — which
     /// already carries the `build` subcommand — instead of `nix_bin`.
     ///
-    /// This is the seam that lets a caller wrap *only the actual builds* in a
-    /// resource-limited scope (`systemd-run --user --scope -p MemoryMax=…`)
-    /// while leaving the cheap auxiliary invocations (`nix log`, `nix copy`,
-    /// `nix flake metadata`) unwrapped. Before this existed, `nix_build_bin`
-    /// was parsed from `--nix-build` and then never read.
+    /// `nix_build_bin` comes from `--nix-build`, so a user can replace the
+    /// build command and leave `nix log`, `nix copy` and
+    /// `nix flake metadata` on `nix_bin`.
     ///
     /// The global flags land *after* the subcommand, which `nix` accepts.
     pub fn nix_build_command(&self, args: &[&str]) -> Vec<String> {

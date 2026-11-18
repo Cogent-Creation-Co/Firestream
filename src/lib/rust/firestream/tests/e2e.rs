@@ -7,11 +7,11 @@
 // out of CI (see plan Phase 1).
 //
 // Run all:
-//   make test-e2e                          # serialised; --test-threads=1
+//   make test-e2e                          # serialised on e2e_lock()
 // Run one:
 //   make test-e2e-postgresql               # or any canonical stack name
 // Direct invocation:
-//   cargo test -p firestream --test e2e -- --ignored --test-threads=1 --nocapture
+//   cargo test -p firestream --test e2e -- --ignored --nocapture
 //
 // Each test calls into `harness::run_one(stack)` which handles:
 //   1. Skip gate (nix + docker on PATH; docker daemon up)

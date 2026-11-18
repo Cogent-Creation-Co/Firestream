@@ -45,7 +45,6 @@ The 22 load-bearing patterns from the plan, one line per module:
 | 18    | `checkpoint`  | Lock + scan + emit + rename loop; thin wrapper over `otel_cli::checkpoint`. |
 | 19    | `report`      | Span tree → phase table / build table / markdown summary.                 |
 | 20    | `version`     | Multi-format file manifest: check + atomic set with pluggable `FileFormat`. |
-| 21    | `limits`      | `LimitedCommand`: cgroup (Linux), watchdog (Darwin), unified API.         |
 | 22    | `service`     | Cross-platform service unit installer: launchd plist, systemd user timer. |
 | 23    | `util`        | GNU `timeout` / `gtimeout` / passthrough shim, misc helpers.              |
 | —     | `profile`     | The CI profile: `ci-manifest.json` (schema v1) reader — phases, tiers, export targets, builder identity, passthrough set, devshell sentinels. Everything that used to be a project-specific cargo feature. |

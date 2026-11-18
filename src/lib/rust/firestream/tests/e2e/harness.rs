@@ -53,9 +53,8 @@ use crate::stacks;
 // ----- Global serialisation -----
 
 /// All canonical e2e stacks share a single global lock so they never race for
-/// host ports or for the docker daemon's image-load step. Correctness no
-/// longer depends on `--test-threads=1`, but the Makefile target still passes
-/// it so cargo's per-test output isn't interleaved.
+/// host ports or for the docker daemon's image-load step. Every test takes
+/// it first in [`run_one`], so the libtest thread count does not matter.
 fn e2e_lock() -> &'static Mutex<()> {
     static LOCK: OnceLock<Mutex<()>> = OnceLock::new();
     LOCK.get_or_init(|| Mutex::new(()))

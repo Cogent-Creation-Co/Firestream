@@ -112,10 +112,6 @@ opentelemetry-proto = { version = "0.32", default-features = false, features = [
     "with-serde",
 ] }
 
-# Unix-specific
-[target.'cfg(unix)'.dependencies]
-nix = { workspace = true, features = ["signal", "process", "fs"] }
-
 [build-dependencies]
 # Only used under the `codegen` feature to regenerate `src/wire/` from the
 # committed `.proto`. Optional so default builds need neither it nor `protoc`.

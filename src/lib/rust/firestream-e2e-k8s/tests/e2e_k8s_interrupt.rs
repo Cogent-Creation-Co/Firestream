@@ -2,7 +2,7 @@
 //!
 //! ```text
 //! make test-e2e-cleanup
-//! cargo test -p firestream-e2e-k8s --test e2e_k8s_interrupt -- --ignored --test-threads=1 --nocapture
+//! cargo test -p firestream-e2e-k8s --test e2e_k8s_interrupt -- --ignored --nocapture
 //! ```
 //!
 //! This file is its own test binary, so `make test-e2e-k8s` does not run it.

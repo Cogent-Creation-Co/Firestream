@@ -789,7 +789,6 @@ dependencies = [
  "hex",
  "humansize",
  "humantime",
- "nix 0.29.0",
  "opentelemetry-proto",
  "prost",
  "rand 0.8.7",

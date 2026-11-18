@@ -12,7 +12,7 @@
 //! # Full chart e2e (deploy + wait + probe + teardown):
 //! nix shell nixpkgs#k3d --command \
 //!     cargo test -p firestream-e2e-k8s --test e2e_k8s -- \
-//!         --ignored --test-threads=1 --nocapture e2e_k8s_postgresql
+//!         --ignored --nocapture e2e_k8s_postgresql
 //! ```
 //!
 //! `k3d` is not on the devshell PATH yet (Phase-2 hand-off note); the
@@ -26,7 +26,7 @@
 macro_rules! stack_test_k8s {
     ($fn_name:ident, $chart:literal) => {
         #[test]
-        #[ignore = "e2e-k8s: needs k3d+kubectl+helm+nix+docker; run via `nix shell nixpkgs#k3d --command cargo test -p firestream-e2e-k8s --test e2e_k8s -- --ignored --test-threads=1 --nocapture`"]
+        #[ignore = "e2e-k8s: needs k3d+kubectl+helm+nix+docker; run via `nix shell nixpkgs#k3d --command cargo test -p firestream-e2e-k8s --test e2e_k8s -- --ignored --nocapture`"]
         fn $fn_name() {
             firestream_e2e_k8s::harness::run_one($chart);
         }

@@ -19,11 +19,6 @@ fn spec(dest: &Path, output: Output) -> BuildSpec {
 fn docker_env() -> PlanEnv {
     PlanEnv {
         strategy: BuildStrategy::Docker,
-        resources: DockerResources {
-            cpus: Some("8".into()),
-            memory: Some("23g".into()),
-            swap: Some("46g".into()),
-        },
         docker_cache_volume_template: "firestream-nix-store-{arch}".into(),
         builder_tag: String::new(),
     }
@@ -92,9 +87,6 @@ fn docker_plan_mounts_out_volume_platform_and_sock() {
     assert!(joined.contains("--platform linux/amd64"));
     assert!(joined.contains(&format!("-v {}:/out", out.canonicalize().unwrap().display())));
     assert!(joined.contains("--mount type=volume,source=firestream-nix-store-amd64,target=/nix"));
-    assert!(joined.contains("--cpus 8"));
-    assert!(joined.contains("--memory 23g"));
-    assert!(joined.contains("--memory-swap 46g"));
     assert!(joined.contains("-v /var/run/docker.sock:/var/run/docker.sock"));
     assert_eq!(d.argv[d.argv.len() - 3], "sh");
     assert_eq!(d.argv[d.argv.len() - 2], "-c");

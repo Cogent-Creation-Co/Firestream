@@ -176,34 +176,6 @@ impl Command {
         self
     }
 
-    /// Replace `program` and shift the original `program`+`args` to the
-    /// end of `prefix`. Used by `limits::LimitedCommand` to inject a
-    /// `systemd-run --user --scope … --` argv prefix without forcing the
-    /// caller to know about that wrapping. Env, cwd, sinks, span name,
-    /// and timeout are preserved untouched.
-    pub fn with_program_prefix(mut self, prefix: Vec<String>) -> Self {
-        if prefix.is_empty() {
-            return self;
-        }
-        let mut iter = prefix.into_iter();
-        let new_program = iter.next().expect("prefix non-empty");
-        let mut new_args: Vec<String> = iter.collect();
-        new_args.push(std::mem::replace(&mut self.program, new_program));
-        new_args.extend(std::mem::take(&mut self.args));
-        self.args = new_args;
-        self
-    }
-
-    /// Debug-only view of the resolved argv (`program` + `args`). Useful
-    /// for tests that need to assert how a wrapper rewrote the command
-    /// before spawn.
-    pub fn argv_for_debug(&self) -> Vec<String> {
-        let mut out = Vec::with_capacity(self.args.len() + 1);
-        out.push(self.program.clone());
-        out.extend(self.args.iter().cloned());
-        out
-    }
-
     /// Spawn under a parent span; child inherits the parent's traceparent.
     /// Returns a typed `ExitReport` with span status set from the exit code.
     pub async fn run(self, parent: &Span) -> Result<ExitReport, Error> {

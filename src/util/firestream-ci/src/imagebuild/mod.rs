@@ -17,7 +17,6 @@
 //! | docker builder + `/nix` volume | `strategy.sh::fs_nix_build_docker` |
 //! | strategy dispatch | `strategy.sh::fs_build_image` (via [`crate::platform`]) |
 //! | git-worktree bind mounts | `strategy.sh::resolve_git_mounts` |
-//! | docker cpu/mem/swap probes | `_common.sh::fs_docker_resources` |
 //! | batch lock, per-pkg log, `docker load`, summary | `container-images.sh` |
 //! | `_build/<pkg>/<pkg>.tar.gz` layout | `container-images.sh` |
 //!
@@ -115,76 +114,6 @@ pub struct BuildSpec {
     pub output: Output,
     /// `--sock`: bind-mount `/var/run/docker.sock` into the builder.
     pub docker_sock: bool,
-}
-
-/// Docker resource caps. Mirrors `_common.sh::fs_docker_resources` —
-/// **lazily** probed, because `docker info` is a multi-second stall plus noise
-/// on a host with no daemon and the native path never needs it.
-#[derive(Debug, Clone, Default)]
-pub struct DockerResources {
-    pub cpus: Option<String>,
-    pub memory: Option<String>,
-    pub swap: Option<String>,
-}
-
-impl DockerResources {
-    /// Env first (`DOCKER_CPUS` / `DOCKER_MEMORY` / `DOCKER_SWAP`), then
-    /// `docker info`, then the bash fallbacks (`nproc`/4 CPUs, `8g` memory,
-    /// swap = 2× memory).
-    pub fn probe() -> Self {
-        let cpus = std::env::var("DOCKER_CPUS")
-            .ok()
-            .filter(|v| !v.is_empty())
-            .or_else(|| docker_info_field("{{.NCPU}}"))
-            .or_else(|| {
-                std::thread::available_parallelism()
-                    .ok()
-                    .map(|n| n.get().to_string())
-            })
-            .or_else(|| Some("4".to_string()));
-
-        let memory = std::env::var("DOCKER_MEMORY")
-            .ok()
-            .filter(|v| !v.is_empty())
-            .or_else(|| {
-                let bytes: u64 = docker_info_field("{{.MemTotal}}")?.trim().parse().ok()?;
-                if bytes == 0 {
-                    return None;
-                }
-                let gb = bytes / 1_073_741_824;
-                // Reserve 1 GiB overhead, exactly as _detect_docker_memory.
-                let usable = if gb > 1 { gb - 1 } else { 1 };
-                Some(format!("{usable}g"))
-            })
-            .or_else(|| Some("8g".to_string()));
-
-        let swap = std::env::var("DOCKER_SWAP")
-            .ok()
-            .filter(|v| !v.is_empty())
-            .or_else(|| {
-                let m = memory.as_deref()?;
-                let n: u64 = m.trim_end_matches('g').parse().ok()?;
-                Some(format!("{}g", n * 2))
-            });
-
-        Self {
-            cpus,
-            memory,
-            swap,
-        }
-    }
-}
-
-fn docker_info_field(fmt: &str) -> Option<String> {
-    let out = std::process::Command::new("docker")
-        .args(["info", "--format", fmt])
-        .output()
-        .ok()?;
-    if !out.status.success() {
-        return None;
-    }
-    let s = String::from_utf8_lossy(&out.stdout).trim().to_string();
-    if s.is_empty() { None } else { Some(s) }
 }
 
 // ───────────────────────────────────────────────────────────────────────────
@@ -304,7 +233,6 @@ pub const DEFAULT_BUILDER_TAG: &str = "nixos/nix:latest";
 #[derive(Debug, Clone)]
 pub struct PlanEnv {
     pub strategy: BuildStrategy,
-    pub resources: DockerResources,
     /// Profile `build_strategy.docker_cache_volume` template. Empty ⇒ fall
     /// back to [`platform::nix_store_volume`], i.e. the shell's hard-coded
     /// `firestream-nix-store-<arch>`.
@@ -317,7 +245,6 @@ impl Default for PlanEnv {
     fn default() -> Self {
         Self {
             strategy: BuildStrategy::Native,
-            resources: DockerResources::default(),
             docker_cache_volume_template: String::new(),
             builder_tag: String::new(),
         }
@@ -390,19 +317,6 @@ fn plan_docker(spec: &BuildSpec, env: &PlanEnv) -> Result<DockerPlan, BuildError
         "--mount".into(),
         format!("type=volume,source={nix_volume},target=/nix"),
     ];
-
-    if let Some(c) = &env.resources.cpus {
-        argv.push("--cpus".into());
-        argv.push(c.clone());
-    }
-    if let Some(m) = &env.resources.memory {
-        argv.push("--memory".into());
-        argv.push(m.clone());
-    }
-    if let Some(s) = &env.resources.swap {
-        argv.push("--memory-swap".into());
-        argv.push(s.clone());
-    }
 
     if spec.docker_sock {
         argv.push("-v".into());
