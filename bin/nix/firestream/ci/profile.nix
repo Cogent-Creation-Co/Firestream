@@ -123,7 +123,7 @@ let
   #     clusters would not *collide*. They would simply be N k3s servers, N
   #     registries and N full data-stack workloads on one machine. The crate's
   #     own `harness_lock()` mutex exists to stop exactly that within a
-  #     process; the makefile's `--test-threads=1` reinforces it.
+  #     process.
   #   * the docker harness (`src/lib/rust/firestream/tests/e2e.rs`) is worse:
   #     one process-wide `e2e_lock()` whose doc comment states the stacks
   #     "never race for host ports or for the docker daemon's image-load

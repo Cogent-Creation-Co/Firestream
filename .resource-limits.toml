@@ -1,0 +1,12 @@
+# NOTE: src/charts/bitnami/ and src/containers/bitnami/ are upstream Bitnami
+#       trees; a fix there goes upstream, not here. The two libos.sh files are
+#       verbatim copies of the Bitnami helper library in Firestream images.
+#       stack.json is the captured log of one 2024 deploy, not configuration.
+[lint]
+exclude = [
+  "src/charts/bitnami/",
+  "src/containers/bitnami/",
+  "src/containers/firestream/odoo/18/debian-12/prebuildfs/opt/bitnami/scripts/libos.sh",
+  "src/containers/firestream/spark/4.0/debian-12/prebuildfs/opt/bitnami/scripts/libos.sh",
+  "src/deployment/host/gcp/deploy_standard/stack.json",
+]

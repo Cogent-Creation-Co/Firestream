@@ -34,9 +34,8 @@
 #   - makefile: BUILD_CONTAINER / MANIFEST_SCRIPT point at `firestream-ci build ...`
 #     and the IMPL selector goes away.
 #   - bin/build-container.sh: re-point or delete.
-#   - bin/build/_common.sh: only `find_repo_root`, the log_* helpers,
-#     CONTAINER_REGISTRY and fs_docker_resources live here; all four have typed
-#     equivalents. Delete the file, but KEEP bin/build/strategy.sh — it is
+#   - bin/build/_common.sh: only `find_repo_root`, the log_* helpers and
+#     CONTAINER_REGISTRY live here; all three have typed equivalents. Delete the file, but KEEP bin/build/strategy.sh — it is
 #     sourced from /nix/store by nix/flake-modules/docker-build.nix, where no
 #     Rust workspace exists, and it is half the strategy parity gate.
 #   - bin/build/registry-cases.json must survive: it is what the Nix profile

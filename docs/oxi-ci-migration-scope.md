@@ -46,13 +46,12 @@ Module map (each mirrors a specific bash function, cited in its doc header):
 | `checkpoint` | flock + scan + emit + rename replay loop for orphaned background spans; Honeycomb target |
 | `report` | span tree → phase table / build table / markdown summary |
 | `dashboard` | live `superconsole` UI: per-task spinners, tail-N of live build output, failure log dumps into scroll history |
-| `limits` | `LimitedCommand`: systemd-run cgroup caps (Linux) / polling RSS watchdog (Darwin) |
 | `version` | multi-format version manifest (Cargo.toml / package.json / pyproject.toml) with all-or-nothing atomic set |
 | `service` | launchd plist / systemd user timer installer |
 | `wire` | protobuf-defined NDJSON-over-stdio "agent mode" event stream |
 | `defaults` | **feature-gated** ConceptDB specifics (attr lists, image names, passthrough vars, tier classifier) |
 
-CLI surface today: `spans replay`, `version check`, `worktree mounts`, `limits exec|watchdog`,
+CLI surface today: `spans replay`, `version check`, `worktree mounts`,
 `oci flatten`, `report summary`, `nix gc`, `k8s namespace`, `sweep`, and the four orchestrators
 `ci`, `ci-linux`, `ci-docker`, `ci-darwin`, `ci-cloudbuild`.
 
@@ -72,8 +71,8 @@ This is the single most important fact for scoping: the extraction cost is low *
   `cargo build --workspace`.
 - **The expensive surface is entirely unautomated and unobserved.** 10 container images
   (`nix/flake-modules/containers/*`), 10 charts (`nix/flake-modules/charts/*`), 13 flake checks,
-  a fleet SBOM manifest, plus two e2e harnesses. Both e2e harnesses are `#[ignore]`d, serialized
-  `--test-threads=1`, local-only, and documented as "cold runs are hours" and explicitly
+  a fleet SBOM manifest, plus two e2e harnesses. Both e2e harnesses are `#[ignore]`d, serialized,
+  local-only, and documented as "cold runs are hours" and explicitly
   out of CI.
 - **The build orchestration is bash**, ~3,150 LoC under `bin/` + `docker/`. Critically,
   `bin/build/_common.sh` and `bin/build/manifest.sh` implement *the same patterns* oxi-ci
@@ -133,20 +132,18 @@ This is the single most important fact for scoping: the extraction cost is low *
    ("detects if running outside Docker and auto-launches via `docker compose`"), and adds
    Darwin as a first-class runner — which matters because `docker-build.nix` exists precisely to
    let Darwin hosts build Linux images.
-8. **`limits`**: the devcontainer minimums are 4 CPU / 8 GB. A runaway Spark/Airflow image build
-   OOMs the host. cgroup `MemoryMax` + `IOWriteBandwidthMax` on Linux, RSS watchdog on Darwin.
-9. **`dashboard`**: the e2e harnesses today rely on `--nocapture --test-threads=1` for readable
-   output. A live per-task view with tail-N and failure-log dumps is strictly better and removes
+8. **`dashboard`**: the e2e harnesses today rely on `--nocapture` and one test thread for
+   readable output. A live per-task view with tail-N and failure-log dumps is strictly better and removes
    the reason for serializing.
 
 ### Tier 3 — useful, low priority
 
-10. `sweep` (repo-local `target/` + `_build/` hygiene) — Firestream has `docker-reset`,
+9. `sweep` (repo-local `target/` + `_build/` hygiene) — Firestream has `docker-reset`,
     `nix-fix`, `builder-cache-clean` doing adjacent things by hand.
-11. `version` — Firestream has Cargo.toml + pyproject.toml + package.json version surfaces
+10. `version` — Firestream has Cargo.toml + pyproject.toml + package.json version surfaces
     (uv, pnpm, cargo) with no cross-file consistency check.
-12. `service` — only if a span-replay daemon is wanted.
-13. `passthrough` — small, but it is the correct home for the `DEPLOYMENT_MODE` / `MACHINE_ID` /
+11. `service` — only if a span-replay daemon is wanted.
+12. `passthrough` — small, but it is the correct home for the `DEPLOYMENT_MODE` / `MACHINE_ID` /
     `GIT_COMMIT_HASH` / `CPU_ARCHITECTURE` / `HAS_NVIDIA_GPU` env contract `bootstrap.sh` defines.
 
 ### What does *not* transfer
@@ -222,7 +219,7 @@ after it, the build system *is* oxi-ci.
 **Phase 5 — GitHub Actions (~1 day).**
 Author the workflow that does not currently exist, entry point `oxi-ci ci`. Required phases gate
 PRs; Advisory phases report. The 45-minute-timeout / space-cleanup constraints described in
-`CLAUDE.md` are what `limits` and `sweep` are for.
+`CLAUDE.md` are what `sweep` is for.
 
 **Phase 6 — fold the e2e harnesses in (~2 days).**
 `firestream-e2e-k8s` and the docker `e2e.rs` become Advisory pipeline phases with per-chart
@@ -249,7 +246,7 @@ mechanical; Phase 3–4 carry the risk.
 | Dep-graph weight | **Low if isolated**, high if merged into the root workspace. Mitigated by the `src/util` decision. |
 | Two divergent copies | **Medium and permanent.** No shared-crate mechanism is proposed. Accept drift, or plan to publish oxi-ci to a registry / its own repo later. Worth deciding now rather than after Phase 4. |
 | Darwin path | **Medium** — `ci-darwin` is heavily Xcode-shaped; Firestream needs a different Darwin body (Linux-image-build-via-Docker). Budget for rewrite, not adaptation. |
-| Build times get *worse* first | Real — parallel Nix builds on a 4-CPU/8 GB devcontainer will thrash without `limits` tuned. Phase 3 should land `limits` at the same time as `FastBuild`. |
+| Build times get *worse* first | Real — parallel Nix builds on a 4-CPU/8 GB devcontainer can exhaust its memory. The host owns that limit (DOTF-304); the project sets none. |
 
 ---
 

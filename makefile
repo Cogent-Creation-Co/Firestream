@@ -1196,8 +1196,7 @@ ci-e2e-dry-run:
 #
 # Drives `nix run .#<stack>-up` / `-down` against canonical stacks under Docker.
 # Opt-in: each test is #[ignore]'d, so plain `make test` never invokes them.
-# Serialised on a process-wide Mutex AND -j1 (--test-threads=1) so output is
-# readable. A cold canonical run is measured in HOURS and explicitly stays out
+# Serialised on a process-wide Mutex and the host-wide e2e flock. A cold canonical run is measured in HOURS and explicitly stays out
 # of CI; the targets here are for local validation and incident reproduction.
 #
 # Env contract (see src/lib/rust/firestream/tests/e2e/harness.rs):
@@ -1244,16 +1243,16 @@ e2e-presweep:
 .PHONY: test-e2e-cleanup
 test-e2e-cleanup: e2e-presweep
 	cargo test -p firestream-e2e-core --test leak_detection -- --ignored --nocapture
-	cargo test -p firestream-e2e-k8s --test e2e_k8s_interrupt -- --ignored --test-threads=1 --nocapture
-	cargo test -p firestream --test e2e_interrupt -- --ignored --test-threads=1 --nocapture
+	cargo test -p firestream-e2e-k8s --test e2e_k8s_interrupt -- --ignored --nocapture
+	cargo test -p firestream --test e2e_interrupt -- --ignored --nocapture
 
 .PHONY: test-e2e
 test-e2e: e2e-presweep
-	cargo test -p firestream --test e2e -- --ignored --test-threads=1 --nocapture
+	cargo test -p firestream --test e2e -- --ignored --nocapture
 
 .PHONY: test-e2e-%
 test-e2e-%: e2e-presweep
-	FIRESTREAM_E2E_STACKS=$* cargo test -p firestream --test e2e -- --ignored --test-threads=1 --nocapture
+	FIRESTREAM_E2E_STACKS=$* cargo test -p firestream --test e2e -- --ignored --nocapture
 
 # ==============================================================================
 # E2E K8s harness (Phase 4)
@@ -1278,12 +1277,12 @@ test-e2e-%: e2e-presweep
 
 .PHONY: test-e2e-k8s
 test-e2e-k8s: e2e-presweep
-	cargo test -p firestream-e2e-k8s --test e2e_k8s -- --ignored --test-threads=1 --nocapture
+	cargo test -p firestream-e2e-k8s --test e2e_k8s -- --ignored --nocapture
 
 .PHONY: test-e2e-k8s-%
 test-e2e-k8s-%: e2e-presweep
 	FIRESTREAM_E2E_K8S_STACKS=$* \
-	cargo test -p firestream-e2e-k8s --test e2e_k8s -- --ignored --test-threads=1 --nocapture
+	cargo test -p firestream-e2e-k8s --test e2e_k8s -- --ignored --nocapture
 
 # PostgreSQL backup/restore round-trip (multi-chart: seaweedfs + postgresql).
 # Explicit target (wins over the `test-e2e-k8s-%` pattern rule) so we can pin
@@ -1293,7 +1292,7 @@ test-e2e-k8s-%: e2e-presweep
 .PHONY: test-e2e-k8s-pg-backup
 test-e2e-k8s-pg-backup: e2e-presweep
 	FIRESTREAM_E2E_K8S_STACKS=pg-backup \
-	cargo test -p firestream-e2e-k8s --test e2e_k8s -- --ignored --test-threads=1 --nocapture e2e_k8s_pg_backup
+	cargo test -p firestream-e2e-k8s --test e2e_k8s -- --ignored --nocapture e2e_k8s_pg_backup
 
 # Odoo backup/restore round-trip (multi-chart: seaweedfs + odoo). Same shape
 # as pg-backup: explicit target, `odoo-backup` filter token, seaweedfs first,
@@ -1302,7 +1301,7 @@ test-e2e-k8s-pg-backup: e2e-presweep
 .PHONY: test-e2e-k8s-odoo-backup
 test-e2e-k8s-odoo-backup: e2e-presweep
 	FIRESTREAM_E2E_K8S_STACKS=odoo-backup \
-	cargo test -p firestream-e2e-k8s --test e2e_k8s -- --ignored --test-threads=1 --nocapture e2e_k8s_odoo_backup
+	cargo test -p firestream-e2e-k8s --test e2e_k8s -- --ignored --nocapture e2e_k8s_odoo_backup
 
 # ==============================================================================
 # App lifecycle CLI (`firestream app ...`)

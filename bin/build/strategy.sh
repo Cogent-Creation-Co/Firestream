@@ -311,11 +311,6 @@ fs_nix_build_docker() {
         return 1
     fi
 
-    # Resource probes are lazy - only the docker path needs them.
-    if declare -F fs_docker_resources >/dev/null; then
-        fs_docker_resources
-    fi
-
     local builder_tag="nixos/nix:latest"
     local docker_platform
     docker_platform="$(fs_docker_platform "$target_arch")"
@@ -342,10 +337,6 @@ fs_nix_build_docker() {
         -v "$dest_parent:/out"
         --mount "type=volume,source=$nix_volume,target=/nix"
     )
-
-    if [[ -n "${DOCKER_CPUS:-}"   ]]; then docker_args+=(--cpus "$DOCKER_CPUS"); fi
-    if [[ -n "${DOCKER_MEMORY:-}" ]]; then docker_args+=(--memory "$DOCKER_MEMORY"); fi
-    if [[ -n "${DOCKER_SWAP:-}"   ]]; then docker_args+=(--memory-swap "$DOCKER_SWAP"); fi
 
     if [[ $want_sock -eq 1 ]]; then
         docker_args+=(-v /var/run/docker.sock:/var/run/docker.sock)
@@ -378,7 +369,6 @@ fs_nix_build_docker() {
     log_step "Strategy: docker (nixos/nix builder)"
     log_step "Platform: $docker_platform"
     log_step "Nix store volume: $nix_volume (persistent cache)"
-    log_step "Resources: ${DOCKER_CPUS:-default} CPUs, ${DOCKER_MEMORY:-default} RAM"
     log_step "Flake: $container_ref (dir: $flake_dir)"
     if [[ "${GIT_WORKTREE_DETECTED:-false}" == "true" ]]; then
         log_step "Worktree detected - mounting git dirs at original paths"

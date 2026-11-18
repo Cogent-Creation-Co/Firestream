@@ -109,27 +109,6 @@ log_ok()    { printf "${DIM}%s${RESET} ${GREEN}  ✓${RESET} %s\n" "$(date +%H:%
 log_warn()  { printf "${DIM}%s${RESET} ${YELLOW}  !${RESET} %s\n" "$(date +%H:%M:%S)" "$*"; }
 log_error() { printf "${DIM}%s${RESET} ${RED}  ✗${RESET} %s\n" "$(date +%H:%M:%S)" "$*" >&2; }
 
-# ── Docker Resource Detection ────────────────────────────────────────
-_detect_docker_cpus() {
-    docker info --format '{{.NCPU}}' 2>/dev/null || nproc 2>/dev/null || echo 4
-}
-
-_detect_docker_memory() {
-    local bytes
-    bytes=$(docker info --format '{{.MemTotal}}' 2>/dev/null) || bytes=0
-    if [[ "$bytes" -gt 0 ]]; then
-        local gb=$(( bytes / 1073741824 ))
-        local usable=$(( gb > 1 ? gb - 1 : 1 ))  # Reserve 1GB overhead
-        echo "${usable}g"
-    else
-        echo "8g"
-    fi
-}
-
-DOCKER_CPUS="${DOCKER_CPUS:-$(_detect_docker_cpus)}"
-DOCKER_MEMORY="${DOCKER_MEMORY:-$(_detect_docker_memory)}"
-DOCKER_SWAP="${DOCKER_SWAP:-$(( ${DOCKER_MEMORY%g} * 2 ))g}"
-
 # ── Architecture-Specific Nix Store Volumes ──────────────────────────
 # Separate volumes per architecture to avoid cache pollution
 get_nix_volume() {
@@ -292,12 +271,8 @@ if [[ -z "${FIRESTREAM_IN_CONTAINER:-}" ]]; then
     log_info "Docker reentry: nix build inside $BUILDER_TAG"
     log_step "Platform: $docker_platform"
     log_step "Nix store volume: $NIX_VOLUME (persistent cache)"
-    log_step "Resources: ${DOCKER_CPUS} CPUs, ${DOCKER_MEMORY} RAM"
 
     docker run --rm \
-        --cpus "$DOCKER_CPUS" \
-        --memory "$DOCKER_MEMORY" \
-        --memory-swap "$DOCKER_SWAP" \
         --platform "$docker_platform" \
         -v "$REPO_ROOT:$REPO_ROOT:ro" \
         -v "$BUILD_OUTPUT_DIR:$BUILD_OUTPUT_DIR" \
@@ -312,19 +287,13 @@ if [[ -z "${FIRESTREAM_IN_CONTAINER:-}" ]]; then
     exit $?
 fi
 
-# ============= CONTAINER MODE: SERIAL NIX BUILDS =============
+# ============= CONTAINER MODE: NIX BUILDS =============
 
 git config --global --add safe.directory "$REPO_ROOT" 2>/dev/null || true
 
-CONTAINER_CPUS=$(nproc 2>/dev/null || echo 4)
-
 export NIX_CONFIG="experimental-features = nix-command flakes
-max-jobs = 1
-cores = $CONTAINER_CPUS
 max-substitution-jobs = 8
 http-connections = 8"
-
-log_step "Nix config: max-jobs=1, cores=$CONTAINER_CPUS (serial builds)"
 
 BUILD_START=$(date +%s)
 SUCCEEDED=0

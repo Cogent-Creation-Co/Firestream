@@ -109,10 +109,6 @@ read anything under `_build/`. Nothing reads the per-package tarball outside `co
 
 - `source "$(dirname "${BASH_SOURCE[0]}")/strategy.sh"` right after the `set -euo pipefail` at `:13`.
 - Delete the three functions moved to `strategy.sh`.
-- **Make the Docker resource probes lazy.** `_detect_docker_cpus` / `_detect_docker_memory` (`:125-145`)
-  run `docker info` **at source time**; on the native path that is two pointless round-trips (and a
-  multi-second stall plus noise on a host with no daemon). Wrap the `DOCKER_CPUS`/`DOCKER_MEMORY`/`DOCKER_SWAP`
-  assignments in `fs_docker_resources()`, called only from `fs_nix_build_docker`.
 - Leave `CONTAINER_REGISTRY` (`:160-204`) untouched — it stays the authority for `redis` → `redis-7`.
 
 ### 3. `bin/build/container-images.sh`

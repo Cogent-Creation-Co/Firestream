@@ -70,36 +70,6 @@ log_ok()    { printf "${DIM}%s${RESET} ${GREEN}  ✓${RESET} %s\n" "$(date +%H:%
 log_warn()  { printf "${DIM}%s${RESET} ${YELLOW}  !${RESET} %s\n" "$(date +%H:%M:%S)" "$*"; }
 log_error() { printf "${DIM}%s${RESET} ${RED}  ✗${RESET} %s\n" "$(date +%H:%M:%S)" "$*" >&2; }
 
-# ── Docker Resource Detection ────────────────────────────────────────
-_detect_docker_cpus() {
-    docker info --format '{{.NCPU}}' 2>/dev/null || nproc 2>/dev/null || echo 4
-}
-
-_detect_docker_memory() {
-    local bytes
-    bytes=$(docker info --format '{{.MemTotal}}' 2>/dev/null) || bytes=0
-    if [[ "$bytes" -gt 0 ]]; then
-        local gb=$(( bytes / 1073741824 ))
-        local usable=$(( gb > 1 ? gb - 1 : 1 ))  # Reserve 1GB overhead
-        echo "${usable}g"
-    else
-        echo "8g"
-    fi
-}
-
-# Lazily populate DOCKER_CPUS / DOCKER_MEMORY / DOCKER_SWAP.
-# NOT done at source time: `docker info` is two round-trips (and a multi-second
-# stall plus noise on a host with no daemon) that the native build path never
-# needs. Called from fs_nix_build_docker in strategy.sh.
-fs_docker_resources() {
-    if [[ -n "${_FS_DOCKER_RESOURCES_DONE:-}" ]]; then return 0; fi
-    DOCKER_CPUS="${DOCKER_CPUS:-$(_detect_docker_cpus)}"
-    DOCKER_MEMORY="${DOCKER_MEMORY:-$(_detect_docker_memory)}"
-    DOCKER_SWAP="${DOCKER_SWAP:-$(( ${DOCKER_MEMORY%g} * 2 ))g}"
-    export DOCKER_CPUS DOCKER_MEMORY DOCKER_SWAP
-    _FS_DOCKER_RESOURCES_DONE=1
-}
-
 # ── Container Registry ───────────────────────────────────────────────
 # Maps container:version to Nix package name
 declare -A CONTAINER_REGISTRY=(
