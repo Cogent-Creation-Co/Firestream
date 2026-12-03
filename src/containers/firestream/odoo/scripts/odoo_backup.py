@@ -778,20 +778,22 @@ def drop_database(maintenance_db: str, name: str) -> None:
     admin(maintenance_db, sql.SQL("DROP DATABASE IF EXISTS {}").format(identifier(name)))
 
 
+# NOTE: client sessions only. Autovacuum workers run as the bootstrap
+# superuser, so a database owner may not terminate them, and a large restore
+# starts them on the new database. RENAME and DROP DATABASE end them on their
+# own.
+CLIENT_SESSIONS = (
+    "FROM pg_stat_activity WHERE datname = %s AND pid <> pg_backend_pid() "
+    "AND backend_type = 'client backend'"
+)
+
+
 def session_count(maintenance_db: str, name: str) -> int:
-    return admin(
-        maintenance_db,
-        "SELECT count(*) FROM pg_stat_activity WHERE datname = %s AND pid <> pg_backend_pid()",
-        (name,), fetch=True,
-    )[0][0]
+    return admin(maintenance_db, f"SELECT count(*) {CLIENT_SESSIONS}", (name,), fetch=True)[0][0]
 
 
 def terminate_sessions(maintenance_db: str, name: str) -> None:
-    admin(
-        maintenance_db,
-        "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = %s AND pid <> pg_backend_pid()",
-        (name,),
-    )
+    admin(maintenance_db, f"SELECT pg_terminate_backend(pid) {CLIENT_SESSIONS}", (name,))
 
 
 def set_allow_connections(maintenance_db: str, name: str, allow: bool) -> None:
@@ -804,11 +806,17 @@ def set_allow_connections(maintenance_db: str, name: str, allow: bool) -> None:
 def close_database(maintenance_db: str, name: str, attempts: int = 5) -> None:
     """Refuse new sessions on `name` and end the open ones. Raise when some stay."""
     set_allow_connections(maintenance_db, name, False)
-    for _ in range(attempts):
-        terminate_sessions(maintenance_db, name)
-        time.sleep(0.5)
-        if session_count(maintenance_db, name) == 0:
-            return
+    # WARNING: every exit but success must allow connections again. Else the
+    # live database refuses Odoo after a failed restore.
+    try:
+        for _ in range(attempts):
+            terminate_sessions(maintenance_db, name)
+            time.sleep(0.5)
+            if session_count(maintenance_db, name) == 0:
+                return
+    except BaseException:
+        set_allow_connections(maintenance_db, name, True)
+        raise
     set_allow_connections(maintenance_db, name, True)
     raise BackupError(f"clients keep a session on {name!r}; stop them and run the restore again")
 
