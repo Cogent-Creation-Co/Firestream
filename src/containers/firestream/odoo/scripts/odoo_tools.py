@@ -2,8 +2,10 @@
 
 `firestream-odoo-sync` brings the database in step with the modules of the
 image. It installs each module of ODOO_INSTALL_MODULES that the database does
-not have, and it updates only the modules whose files changed since the last
-sync. The checksums are those of OCA `module_auto_update`, and the sync saves
+not have, uninstalls each module of ODOO_REMOVE_MODULES that it has, and
+updates only the modules whose files changed since the last sync. With
+ODOO_EXACT_MODULES=yes, an installed module in neither list stops the sync
+before any change. The checksums are those of OCA `module_auto_update`, and the sync saves
 them with that module after a successful update, as its
 `upgrade_changed_checksum()` does. It prints one JSON report line on stdout.
 The Odoo log goes to stderr.
@@ -40,6 +42,8 @@ CHECKSUMS_PARAM = "module_auto_update.installed_checksums"
 EXCLUDE_PARAM = "module_auto_update.exclude_patterns"
 DEFAULT_EXCLUDE = "*.pyc,*.pyo,i18n/*.pot,i18n_extra/*.pot,static/*,tests/*"
 PARTIAL_STATES = ("to install", "to upgrade", "to remove")
+REMOVABLE_STATES = ("installed", "to upgrade")
+YES = ("yes", "true", "1")
 # NOTE: a fixed key, so that two syncs on one database exclude each other
 # from any pod. The value is arbitrary but must never change.
 ADVISORY_LOCK_KEY = 0x46534F44
@@ -47,6 +51,14 @@ ADVISORY_LOCK_KEY = 0x46534F44
 
 class SyncError(RuntimeError):
     """The sync cannot go on; the message tells what to do."""
+
+
+def env_list(name: str) -> list[str]:
+    return [item.strip() for item in env_value(name).split(",") if item.strip()]
+
+
+def env_yes(name: str) -> bool:
+    return env_value(name, "no").lower() in YES
 
 
 def database_name() -> str:
@@ -71,6 +83,7 @@ def conf_from_env(directory: Path) -> Path:
         f"db_user = {env_value('ODOO_DATABASE_USER', 'firestream')}",
         f"db_password = {env_value('ODOO_DATABASE_PASSWORD')}",
         "list_db = False",
+        f"skip_auto_install = {env_yes('ODOO_SKIP_AUTO_INSTALL')}",
     ]
     path = directory / "odoo.conf"
     fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
@@ -110,7 +123,34 @@ def load_addon_hash():
     return module.addon_hash
 
 
-def read_plan(cr, wanted: list[str]) -> dict:
+def removal_closure(cr, names: list[str]) -> list[str]:
+    """The installed modules that an uninstall of `names` removes: those and their dependants.
+
+    Odoo's button_uninstall marks the same set. The sync computes it in SQL,
+    because a registry load before the update would run the hooks of the new
+    code against the old schema.
+    """
+    if not names:
+        return []
+    cr.execute(
+        """
+        WITH RECURSIVE down(name) AS (
+            SELECT name FROM ir_module_module WHERE name = ANY(%(names)s) AND state IN %(states)s
+            UNION
+            SELECT m.name
+              FROM ir_module_module m
+              JOIN ir_module_module_dependency d ON d.module_id = m.id
+              JOIN down ON d.name = down.name
+             WHERE m.state IN %(states)s
+        )
+        SELECT name FROM down ORDER BY name
+        """,
+        {"names": list(names), "states": REMOVABLE_STATES},
+    )
+    return [row[0] for row in cr.fetchall()]
+
+
+def read_plan(cr, wanted: list[str], remove: list[str] = ()) -> dict:
     """What a sync would do, from SQL and the files only. It writes nothing."""
     from odoo.modules.module import get_module_path
 
@@ -150,9 +190,18 @@ def read_plan(cr, wanted: list[str]) -> dict:
             current = addon_hash(path, patterns, languages) if path else False
             if current != checksums.get(name):
                 changed.append(name)
+    removed = removal_closure(cr, remove)
+    lost = sorted(set(removed) & set(wanted))
+    if lost:
+        raise SyncError(
+            f"removing {', '.join(remove)} would also remove these install modules: {', '.join(lost)}"
+        )
+    declared = set(wanted) | set(remove) | {"base"}
     return {
         "install": [name for name in wanted if states.get(name) != "installed"],
-        "update": changed,
+        "update": [name for name in changed if name not in removed],
+        "remove": removed,
+        "extra": sorted(name for name in installed if name not in declared and name not in removed),
         "partial": sorted(name for name, state in states.items() if state in PARTIAL_STATES),
         "baseline": baseline,
     }
@@ -171,6 +220,18 @@ def sync_lock(db: str):
             yield
         finally:
             cr.execute("SELECT pg_advisory_unlock(%s)", (ADVISORY_LOCK_KEY,))
+
+
+def mark_removals(db: str, names: list[str]) -> None:
+    """Mark `names` `to remove`; the next update load uninstalls them (Odoo's STEP 5)."""
+    from odoo.sql_db import db_connect
+
+    with db_connect(db).cursor() as cr:
+        cr.execute(
+            "UPDATE ir_module_module SET state = 'to remove' WHERE name = ANY(%s) AND state IN %s",
+            (list(names), REMOVABLE_STATES),
+        )
+        cr.commit()
 
 
 def load_with_update(db: str, install: list[str], update: list[str]) -> None:
@@ -220,7 +281,14 @@ def save_checksums(db: str, required: bool = True) -> bool:
     return True
 
 
-def check_result(db: str, wanted: list[str]) -> None:
+def drift_error(extra: list[str]) -> SyncError:
+    return SyncError(
+        f"these modules are installed but not declared: {', '.join(extra)}; "
+        "add each to installModules or removeModules"
+    )
+
+
+def check_result(db: str, wanted: list[str], remove: list[str] = (), exact: bool = False) -> None:
     from odoo.sql_db import db_connect
 
     with db_connect(db).cursor() as cr:
@@ -232,25 +300,42 @@ def check_result(db: str, wanted: list[str]) -> None:
     partial = sorted(name for name, state in states.items() if state in PARTIAL_STATES)
     if partial:
         raise SyncError(f"these modules did not finish their change: {', '.join(partial)}")
+    kept = sorted(name for name in remove if states.get(name) == "installed")
+    if kept:
+        raise SyncError(f"these modules are still installed after the sync: {', '.join(kept)}")
+    if exact:
+        declared = set(wanted) | {"base"}
+        extra = sorted(name for name, state in states.items() if state == "installed" and name not in declared)
+        if extra:
+            raise drift_error(extra)
 
 
 def sync(args: argparse.Namespace) -> dict:
     from odoo.sql_db import db_connect
 
-    wanted = [m.strip() for m in env_value("ODOO_INSTALL_MODULES").split(",") if m.strip()]
+    wanted = env_list("ODOO_INSTALL_MODULES")
+    remove = env_list("ODOO_REMOVE_MODULES")
+    exact = env_yes("ODOO_EXACT_MODULES")
     with odoo_config() as db:
         if args.save_checksums:
             with sync_lock(db):
                 return {"database": db, "checksums_saved": save_checksums(db, required=False)}
         with db_connect(db).cursor() as cr:
-            plan = read_plan(cr, wanted)
+            plan = read_plan(cr, wanted, remove)
             cr.rollback()
+        # NOTE: the dry run stops on drift too. The release classifies with a
+        # dry run, so an undeclared module stops the release before it scales
+        # anything down.
+        if exact and plan["extra"]:
+            raise drift_error(plan["extra"])
         full = plan["baseline"] or args.baseline
         report = {
             "database": db,
             "installed": plan["install"],
+            "removed": plan["remove"],
             "updated": ["all"] if full else plan["update"],
             "baseline": full,
+            "extra": plan["extra"],
         }
         if args.dry_run:
             return {**report, "partial": plan["partial"]}
@@ -259,10 +344,12 @@ def sync(args: argparse.Namespace) -> dict:
         # full update is then the only way to make the checksums true.
         update = ["all"] if full else plan["update"]
         with sync_lock(db):
-            if plan["install"] or update or plan["partial"]:
+            if plan["remove"]:
+                mark_removals(db, plan["remove"])
+            if plan["install"] or update or plan["partial"] or plan["remove"]:
                 load_with_update(db, plan["install"], update)
                 save_checksums(db)
-            check_result(db, wanted)
+            check_result(db, wanted, remove, exact)
         return report
 
 

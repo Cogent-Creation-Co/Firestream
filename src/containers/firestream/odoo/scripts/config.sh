@@ -11,6 +11,7 @@ ensure_dir_exists "$ODOO_CONF_DIR"
 
 # Compute values
 list_db_val="$(is_boolean_yes "$ODOO_LIST_DB" && echo 'True' || echo 'False')"
+skip_auto_install_val="$(is_boolean_yes "${ODOO_SKIP_AUTO_INSTALL:-no}" && echo 'True' || echo 'False')"
 log_level_val="$(is_boolean_yes "$BITNAMI_DEBUG" && echo 'debug' || echo 'info')"
 
 # The conf key naming the websocket/longpolling port was renamed in Odoo 16:
@@ -63,6 +64,7 @@ if [[ ! -f "$ODOO_CONF_FILE" ]] || is_boolean_yes "${ODOO_FORCE_OVERWRITE_CONF:-
             -e "s|{{ODOO_LIMIT_REQUEST}}|${ODOO_LIMIT_REQUEST:-65536}|g" \
             -e "s|{{ODOO_MAX_CRON_THREADS}}|${ODOO_MAX_CRON_THREADS:-1}|g" \
             -e "s|{{ODOO_LIST_DB}}|${list_db_val}|g" \
+            -e "s|{{ODOO_SKIP_AUTO_INSTALL}}|${skip_auto_install_val}|g" \
             -e "s|{{ODOO_LOG_LEVEL}}|${log_level_val}|g" \
             "${ODOO_CONF_FILE}.template" > "$ODOO_CONF_FILE"
     else
@@ -129,6 +131,7 @@ max_cron_threads = ${ODOO_MAX_CRON_THREADS:-1}
 
 ; Security
 list_db = ${list_db_val}
+skip_auto_install = ${skip_auto_install_val}
 proxy_mode = True
 
 ; Debug

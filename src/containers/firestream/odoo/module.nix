@@ -108,6 +108,7 @@
     ODOO_SKIP_MODULES_UPDATE = "no";
     ODOO_LOAD_DEMO_DATA = "no";
     ODOO_LIST_DB = "no";
+    ODOO_SKIP_AUTO_INSTALL = "no";
     ODOO_MODULE_SYNC = "boot";
     ODOO_FIRST_INIT_CALLS = "";
 
@@ -556,6 +557,7 @@ let
 
     ; Security
     list_db = {{ODOO_LIST_DB}}
+    skip_auto_install = {{ODOO_SKIP_AUTO_INSTALL}}
     proxy_mode = True
 
     ; Logging
@@ -722,8 +724,9 @@ in firestream.mkPythonContainerModule {
     ${secretsScript}
 
     # Compute list_db and log_level values
-    local list_db_val log_level_val
+    local list_db_val skip_auto_install_val log_level_val
     list_db_val="$(is_boolean_yes "$ODOO_LIST_DB" && echo 'True' || echo 'False')"
+    skip_auto_install_val="$(is_boolean_yes "''${ODOO_SKIP_AUTO_INSTALL:-no}" && echo 'True' || echo 'False')"
     log_level_val="$(is_boolean_yes "$BITNAMI_DEBUG" && echo 'debug' || echo 'info')"
 
     # Process config template if exists. Look in baked /opt/firestream/odoo/conf
@@ -762,6 +765,7 @@ in firestream.mkPythonContainerModule {
         -e "s|{{ODOO_LIMIT_REQUEST}}|''${ODOO_LIMIT_REQUEST:-65536}|g" \
         -e "s|{{ODOO_MAX_CRON_THREADS}}|''${ODOO_MAX_CRON_THREADS:-1}|g" \
         -e "s|{{ODOO_LIST_DB}}|''${list_db_val}|g" \
+        -e "s|{{ODOO_SKIP_AUTO_INSTALL}}|''${skip_auto_install_val}|g" \
         -e "s|{{ODOO_LOG_LEVEL}}|''${log_level_val}|g" \
         "$template_file" > "$conf_file"
 

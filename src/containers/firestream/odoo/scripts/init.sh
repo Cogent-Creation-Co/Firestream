@@ -82,6 +82,19 @@ odoo_module_gaps() {
         | sed -e 's/^[[:space:]]*//' -e '/^$/d'
 }
 
+########################
+# Print the installed modules that are in neither ODOO_INSTALL_MODULES nor
+# ODOO_REMOVE_MODULES, one per line. `base` always counts as declared.
+#########################
+odoo_module_extras() {
+    local declared="'base'," list="${ODOO_INSTALL_MODULES:-},${ODOO_REMOVE_MODULES:-}"
+    if [[ -n "${list//[, ]/}" ]]; then
+        declared+="$(printf "'%s'," ${list//,/ })"
+    fi
+    odoo_db_execute "SELECT name FROM ir_module_module WHERE state = 'installed' AND name <> ALL(ARRAY[${declared%,}]::text[]) ORDER BY name;" \
+        | sed -e 's/^[[:space:]]*//' -e '/^$/d'
+}
+
 odoo_database_exists=no
 odoo_release_first_init=no
 if [[ "${ODOO_MODULE_SYNC:-boot}" == "release" ]]; then
@@ -127,6 +140,14 @@ if [[ "$odoo_database_exists" == "yes" && "${ODOO_MODULE_SYNC:-boot}" == "releas
     if [[ -n "$gaps" ]]; then
         warn "These install modules are not installed yet: $(paste -sd, - <<< "$gaps")"
         warn "Run firestream-odoo-sync to install them."
+    fi
+    if is_boolean_yes "${ODOO_EXACT_MODULES:-no}"; then
+        extras="$(odoo_module_extras)" || { error "Cannot read the module states"; exit 1; }
+        if [[ -n "$extras" ]]; then
+            error "These modules are installed but not declared: $(paste -sd, - <<< "$extras")"
+            error "Add each to the install modules or the remove modules of the image, and release."
+            exit 1
+        fi
     fi
     touch "$ODOO_INIT_MARKER"
 elif [[ "$odoo_database_exists" == "yes" ]]; then
@@ -220,9 +241,21 @@ else
             fi
         fi
 
-        # Update admin user credentials
-        info "Updating admin user credentials..."
-        odoo_db_execute "UPDATE res_users SET login = '${ODOO_EMAIL}', password = '${ODOO_PASSWORD}' WHERE login = 'admin';" || warn "Failed to update admin credentials"
+        if [[ "$odoo_release_first_init" == "yes" ]] && is_boolean_yes "${ODOO_EXACT_MODULES:-no}"; then
+            extras="$(odoo_module_extras)" || { error "Cannot read the module states"; exit 1; }
+            if [[ -n "$extras" ]]; then
+                error "The first init installed modules that are not declared: $(paste -sd, - <<< "$extras")"
+                error "Add them to the install modules, or find the module that pulls them in."
+                exit 1
+            fi
+        fi
+
+        if is_boolean_yes "${ODOO_INIT_ADMIN_CREDENTIALS:-yes}"; then
+            info "Updating admin user credentials..."
+            odoo_db_execute "UPDATE res_users SET login = '${ODOO_EMAIL}', password = '${ODOO_PASSWORD}' WHERE login = 'admin';" || warn "Failed to update admin credentials"
+        else
+            info "ODOO_INIT_ADMIN_CREDENTIALS=no: a module owns the admin account"
+        fi
 
         info "Odoo modules installed successfully"
     else

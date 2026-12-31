@@ -530,6 +530,24 @@ they read the `ODOO_DATABASE_*`, `ODOO_ADDONS_PATH` and `ODOO_DATA_DIR`
 variables. Two syncs on one database exclude each other with a PostgreSQL
 advisory lock.
 
+### Declared module set: `skipAutoInstall`, `exactModules`, `removeModules`
+
+By default, `installModules` is a minimum. Odoo also installs each `auto_install` module whose triggers are installed, and the sync never removes a module.
+These options make the module set of the database exact:
+
+| Option | Variable | Effect |
+|---|---|---|
+| `odoo.skipAutoInstall` | `ODOO_SKIP_AUTO_INSTALL` | `skip_auto_install = True` in odoo.conf. Odoo installs the named modules and their dependencies only. |
+| `odoo.exactModules` | `ODOO_EXACT_MODULES` | An installed module in neither `installModules` nor `removeModules` stops the sync (also the dry run), a release-mode boot, and a first init. |
+| `odoo.removeModules` | `ODOO_REMOVE_MODULES` | The sync uninstalls these modules. Odoo also removes the installed modules that depend on them, and deletes their data. |
+
+- With `exactModules`, `installModules` must name the whole set, dependencies included. Generate that list from a smaller one with a tool; do not keep it by hand.
+- A name in both `installModules` and `removeModules` fails the evaluation.
+- The sync refuses a removal whose dependants include an install module.
+- The dry run reports `removed` and `extra`. A release that removes modules must take a backup first.
+
+`odoo.initAdminCredentials = false` stops the first init from writing ODOO_EMAIL and ODOO_PASSWORD into the `admin` user. Use it when a module owns that account.
+
 ### Extra Python packages: `odoo.extraPythonPackages`
 
 `odoo.extraPythonPackages = ps: [ ps.gcsfs ];` adds nixpkgs packages for the

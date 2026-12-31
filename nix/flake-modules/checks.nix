@@ -87,6 +87,18 @@
             config.odoo.moduleSync = "release";
             config.odoo.firstInitCalls = [ "ir.attachment:_platform_storage_migrate" ];
           });
+          declared = img.eval ({ ... }: {
+            config.odoo = {
+              installModules = [ "web" "mail" ];
+              removeModules = [ "mail_bot" ];
+              skipAutoInstall = true;
+              exactModules = true;
+              initAdminCredentials = false;
+            };
+          });
+          conflict = img.eval ({ ... }: {
+            config.odoo = { installModules = [ "mail_bot" ]; removeModules = [ "mail_bot" ]; };
+          });
           noExtras = img.eval ({ ... }: { config.odoo.extraPythonPackages = _: [ ]; });
           extras = img.eval ({ ... }: {
             config.odoo.extraPythonPackages = ps: [ ps.gcsfs ps.fsspec ps.python-slugify ];
@@ -97,6 +109,15 @@
             releaseReachesEnv = release.env.ODOO_MODULE_SYNC == "release";
             firstInitCallsReachEnv = release.env.ODOO_FIRST_INIT_CALLS == "ir.attachment:_platform_storage_migrate";
             noFirstInitCallsByDefault = stock.env.ODOO_FIRST_INIT_CALLS == "";
+            declaredModulesOffByDefault = stock.env.ODOO_SKIP_AUTO_INSTALL == "no"
+              && stock.env.ODOO_EXACT_MODULES == "no"
+              && stock.env.ODOO_REMOVE_MODULES == ""
+              && stock.env.ODOO_INIT_ADMIN_CREDENTIALS == "yes";
+            declaredModulesReachEnv = declared.env.ODOO_SKIP_AUTO_INSTALL == "yes"
+              && declared.env.ODOO_EXACT_MODULES == "yes"
+              && declared.env.ODOO_REMOVE_MODULES == "mail_bot"
+              && declared.env.ODOO_INIT_ADMIN_CREDENTIALS == "no";
+            removeAndInstallConflictThrows = !(builtins.tryEval conflict.env.ODOO_REMOVE_MODULES).success;
             readinessHasTimeout = lib.hasInfix "--max-time" stock.health.readinessCmd;
             emptyExtrasInert = noExtras.dockerImage.drvPath == stock.dockerImage.drvPath;
             extrasChangeImage = extras.dockerImage.drvPath != stock.dockerImage.drvPath;
@@ -112,6 +133,8 @@
           '' else ''
             set -euo pipefail
             ${pkgs.bash}/bin/bash -n ${tools}/init.sh
+            ${pkgs.bash}/bin/bash -n ${tools}/config.sh
+            grep -q 'skip_auto_install = ''${skip_auto_install_val}' ${tools}/config.sh
             ${python}/bin/python -c 'import ast, sys; ast.parse(open(sys.argv[1]).read())' ${tools}/odoo_tools.py
             ${python}/bin/python ${tools}/odoo_tools.py sync --help | grep -q -- --dry-run
             ${python}/bin/python ${tools}/odoo_tools.py sync --help | grep -q -- --save-checksums

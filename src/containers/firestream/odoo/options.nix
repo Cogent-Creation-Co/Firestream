@@ -461,6 +461,53 @@ in
     '';
   };
 
+  options.odoo.initAdminCredentials = lib.mkOption {
+    type = lib.types.bool;
+    default = true;
+    description = ''
+      Whether the first init writes ODOO_EMAIL and ODOO_PASSWORD into the
+      `admin` user, exported as ODOO_INIT_ADMIN_CREDENTIALS (`yes`/`no`).
+      Set it to `false` when a module owns the admin account, so that the
+      account has one source.
+    '';
+  };
+
+  options.odoo.skipAutoInstall = lib.mkOption {
+    type = lib.types.bool;
+    default = false;
+    description = ''
+      Whether Odoo installs only the modules that it is told to install,
+      plus their dependencies (`skip_auto_install` in odoo.conf), exported
+      as ODOO_SKIP_AUTO_INSTALL (`yes`/`no`). Without it, Odoo also installs
+      each `auto_install` module whose triggers are installed. Set it when
+      `installModules` lists the whole wanted set.
+    '';
+  };
+
+  options.odoo.removeModules = lib.mkOption {
+    type = lib.types.listOf lib.types.str;
+    default = [ ];
+    example = [ "mail_bot" ];
+    description = ''
+      Modules that `firestream-odoo-sync` uninstalls when they are
+      installed, exported as ODOO_REMOVE_MODULES. Odoo also removes the
+      installed modules that depend on them, and deletes their data. A
+      name must not be in `installModules`.
+    '';
+  };
+
+  options.odoo.exactModules = lib.mkOption {
+    type = lib.types.bool;
+    default = false;
+    description = ''
+      Whether the database must hold exactly `installModules`, exported as
+      ODOO_EXACT_MODULES (`yes`/`no`). With it, `firestream-odoo-sync`
+      stops before any change when an installed module is in neither
+      `installModules` nor `removeModules`, and a release-mode boot stops
+      on such a module. Set it with `skipAutoInstall`.
+    '';
+  };
+
   options.odoo.extraPythonPackages = lib.mkOption {
     type = lib.types.functionTo (lib.types.listOf lib.types.package);
     default = _: [ ];
@@ -597,6 +644,14 @@ in
       ODOO_FIRST_INIT_CALLS = lib.concatStringsSep " " config.odoo.firstInitCalls;
       # Comma-separated modules init.sh installs (see odoo.installModules).
       ODOO_INSTALL_MODULES = lib.concatStringsSep "," config.odoo.installModules;
+      ODOO_REMOVE_MODULES =
+        let both = lib.intersectLists config.odoo.removeModules config.odoo.installModules;
+        in if both != [ ]
+          then throw "odoo.removeModules: ${lib.concatStringsSep ", " both} also in odoo.installModules"
+          else lib.concatStringsSep "," config.odoo.removeModules;
+      ODOO_EXACT_MODULES = if config.odoo.exactModules then "yes" else "no";
+      ODOO_SKIP_AUTO_INSTALL = if config.odoo.skipAutoInstall then "yes" else "no";
+      ODOO_INIT_ADMIN_CREDENTIALS = if config.odoo.initAdminCredentials then "yes" else "no";
 
       # Odoo credentials
       ODOO_EMAIL = "admin";
